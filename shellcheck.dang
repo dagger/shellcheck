@@ -8,11 +8,37 @@ type Shellcheck {
   pub exclude: [String!]
 
   """
+  The shell scripts to check
+  """
+  let sources: [ScriptSource!]!
+
+  # The scripts are read here, so check holds them and not the workspace: it is
+  # the same check for as long as they are the same.
+  new(
+    ws: Workspace!,
+    """
+    Shell script paths to exclude from checking
+    """
+    exclude: [String!],
+  ) {
+    self.exclude = exclude
+    self.sources = ws
+      .directory(".", include: ["**/*.sh"], exclude: exclude)
+      .glob("**/*.sh")
+      .map { path =>
+        # Each file is its own read, so a script's result is cached until that
+        # script changes.
+        ScriptSource(path: path, file: ws.file(path))
+      }
+    self
+  }
+
+  """
   Run shellcheck on all shell scripts at or below the client's working
   directory
   """
-  pub check(ws: Workspace!): Void @check {
-    let layers = scripts(ws).reduce(directory) { layers, script =>
+  pub check: Void @check {
+    let layers = scripts.reduce(directory) { layers, script =>
       layers.withDirectory("", script.checkLayer)
     }
     layers.sync
@@ -23,17 +49,14 @@ type Shellcheck {
   Find all .sh files at or below the client's working directory and return
   them as Script objects
   """
-  pub scripts(ws: Workspace!): [Script!] {
-    ws
-      .directory(".", include: ["**/*.sh"], exclude: exclude)
-      .glob("**/*.sh")
-      .map { wsPath =>
-        Script(
-          file: ws.file(wsPath),
-          path: wsPath,
-          base: base,
-        )
-      }
+  pub scripts: [Script!] {
+    sources.map { source =>
+      Script(
+        file: source.file,
+        path: source.path,
+        base: base,
+      )
+    }
   }
 
   """
@@ -45,6 +68,21 @@ type Shellcheck {
       .withoutEntrypoint
       .withWorkdir("/ws")
   }
+}
+
+"""
+A shell script as read from the workspace
+"""
+type ScriptSource {
+  """
+  The path of the script relative to the client's working directory
+  """
+  pub path: String!
+
+  """
+  The shell script file
+  """
+  pub file: File!
 }
 
 type Script {
